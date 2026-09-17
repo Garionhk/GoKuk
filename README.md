@@ -19,7 +19,7 @@ The look and structure follow EasyAI: the same dark theme with an orange accent,
 
 ## For users
 
-1. Unzip `Gokuk-v1.0.0.zip` somewhere with about 25 GB free (for example `D:\Gokuk`), not inside
+1. Unzip `Gokuk-v1.0.1.zip` somewhere with about 25 GB free (for example `D:\Gokuk`), not inside
    OneDrive or Program Files.
 2. Run **Gokuk Setup.exe**. It downloads about 16.5 GB, largest files first, showing the step,
    amount, speed, time left, the current file and a checklist. Cancel any time; running it again
@@ -160,7 +160,7 @@ Maintainer tools:
 python tools/build_manifest.py            # re-pin downloads -> setup/catalog.json + setup/locks/
 python tools/extract_strings.py           # translation coverage for lang/zh-Hant.json
 python tools/make_icons.py                # icons (uses Gokuk-Icon.png if present)
-python tools/build_release.py             # dist/Gokuk + release/Gokuk-v1.0.0.zip
+python tools/build_release.py             # dist/Gokuk + release/Gokuk-v1.0.1.zip
 ```
 
 `GOKUK_SMOKE_SHOT=<png>` makes either exe screenshot its window and quit; adding
