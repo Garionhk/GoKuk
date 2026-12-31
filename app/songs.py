@@ -2,10 +2,11 @@
 
     songs/2026-09-12_1422_city-lights/
         audio.flac        the song
-        score.abc         the melody and chords YuE2 planned (or was given)
+        score.abc         the melody and chords the model planned (or was given)
         song.json         what Gokuk shows: title, style, lyrics, kind, seed, ...
         peaks.json        waveform summary for the player
         plan.json, request.json, result.json, *.npy   YuE2's own records
+        ace/              ACE Music's events and logs (songs made with ACE Music)
 
 Nothing is kept in a database, so copying, renaming or deleting a folder in
 Explorer is a perfectly good way to manage songs. Deleting from Gokuk moves
@@ -63,6 +64,11 @@ class Song:
         return self.folder / "audio.flac"
 
     @property
+    def model(self) -> str:
+        """The song model that made it. Songs from before v2.0.0 were all made by YuE2."""
+        return self.extra.get("model") or "yue2"
+
+    @property
     def score(self) -> Path:
         return self.folder / "score.abc"
 
@@ -94,6 +100,8 @@ class Song:
             style_builder=self.extra.get("style_builder"), lyrics=job.get("lyrics") or self.lyrics,
             cot=job.get("cot") or self.cot or "full", seed=job.get("seed", self.seed),
             cfg_scale=job.get("cfg_scale"), score=score,
+            model=job.get("model") or self.extra.get("model") or "yue2",
+            instrumental=bool(job.get("instrumental") or self.extra.get("instrumental")),
             source_path=self.extra.get("source_path", ""), source_name=self.source_audio)
 
     def peaks(self) -> list[float]:
@@ -141,6 +149,8 @@ class SongSettings:
     score: str                 # the score the run was given ("" if YuE2 wrote its own)
     source_path: str           # covers: the original recording, if Gokuk knows where it is
     source_name: str
+    model: str = "yue2"        # the song model that made it (requests.MODELS)
+    instrumental: bool = False # made with no lyrics (no vocals)
 
 
 class Library:

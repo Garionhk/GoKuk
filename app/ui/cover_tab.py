@@ -5,7 +5,8 @@ Three steps, each unlocked by the one before:
 1. Choose a recording.
 2. SheetSage2 listens and writes the melody down as a score (no chords, so the
    new arrangement is free to re-harmonise).
-3. Style + lyrics, then YuE2 sings that melody with ``cot="melody"``.
+3. Style + lyrics, then the chosen song model sings that melody: YuE2 with
+   ``cot="melody"``, or ACE Music following the score as its own covers do.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from app.songs import Song, SongSettings, title_from_lyrics
 from app.ui.create_tab import apply_style, write_input_score
 from app.ui import theme
 from app.ui.lyrics_editor import LyricsEditor
+from app.ui.model_picker import ModelPicker
 from app.score import abc_dialect
 from app.ui.progress_card import ProgressCard
 from app.ui.score_editor import describe
@@ -203,6 +205,8 @@ class CoverTab(QWidget):
         w.addLayout(title_row)
         self.lyrics = LyricsEditor()
         w.addWidget(self.lyrics, 1)
+        self.model = ModelPicker(self.cfg, self.window_.install.song_models, key="cover_model")
+        w.addWidget(self.model)
         go_row = QHBoxLayout()
         go_row.setSpacing(10)
         takes_box = QVBoxLayout()
@@ -250,6 +254,7 @@ class CoverTab(QWidget):
     # --- state -----------------------------------------------------------
     def set_busy(self, busy: bool) -> None:
         self._busy = busy
+        self.model.setEnabled(not busy)
         self._update_steps()
 
     def _update_steps(self) -> None:
@@ -367,6 +372,7 @@ class CoverTab(QWidget):
         apply_style(self.style_builder, settings)
         self.lyrics.set_lyrics(settings.lyrics)
         self.title.setText(settings.title)
+        self.model.set_model(settings.model)
         self.score_warn.setText(t("Loaded the settings of “{title}”. Press Make cover to make a new version.",
                                   title=settings.title))
 
@@ -390,6 +396,8 @@ class CoverTab(QWidget):
                                     {"message": str(error)})
             return
         takes = self.takes.value()
+        model = self.model.model()
+        self.cfg.set("cover_model", model)
         self._take_total = takes
         seeds = rq.take_seeds(takes)
         # One job per take, queued on the engine; each take gets its own seed and folder.
@@ -401,11 +409,12 @@ class CoverTab(QWidget):
                         cot="melody", source_audio=Path(self.source).name)
             song.extra["style_builder"] = self.style_builder.style().to_dict()
             song.extra["source_path"] = self.source
+            song.extra["model"] = model
             song.extra["_input_score"] = self.score_text      # the full score, chords included
             data = rq.song_job(self.cfg, style=style, lyrics=lyrics, cot="melody", seed=seed,
-                               output_dir=folder, abc=melody)
+                               output_dir=folder, abc=melody, model=model)
             self.window_.engine.submit(Job(
-                "yue2", data,
+                model, data,
                 on_start=lambda i=index: self.progress.start(self._take_label(i), skip={"plan"}),
                 on_retry=lambda why: self.progress.start(
                     t("Out of graphics memory - trying again with less memory…") if why == "memory"

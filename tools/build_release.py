@@ -19,7 +19,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.1"
+sys.path.insert(0, str(ROOT))
+from app.version import VERSION  # noqa: E402  - the one place the number is written
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 RELEASE = ROOT / "release"
@@ -28,19 +29,21 @@ README = """Gokuk {version}
 ============
 
 Make songs from a style and lyrics, and covers from recordings - on your own
-NVIDIA graphics card. Powered by YuE2 and SheetSage2 (m-a-p).
+NVIDIA graphics card. Songs by YuE2 (m-a-p) and/or ACE Music V1 Flash
+(ACE Music - https://acemusic.ai); covers listen with SheetSage2 (m-a-p).
 
 FIRST TIME
   1. Put this folder somewhere with about 25 GB free, for example D:\\Gokuk
      (not inside OneDrive or Program Files).
-  2. Double-click "Gokuk Setup.exe". It downloads the music engine and models
-     (about 16 GB) with progress shown. You can stop and re-run it at any time;
-     it carries on where it left off.
+  2. Double-click "Gokuk Setup.exe". Choose the song models - YuE2, ACE Music
+     V1 Flash, or both - and it downloads them (about 16 GB with YuE2 and the
+     Cover maker, about 12 GB more for ACE Music) with progress shown. You can
+     stop and re-run it at any time; it carries on where it left off.
   3. Double-click "Gokuk.exe".
 
 NEEDS
   Windows 10/11 64-bit, an NVIDIA GPU with 12 GB or more (16 GB+ recommended,
-  24 GB fastest) and a driver from 2025 or newer.
+  24 GB fastest). Driver R570 or newer; ACE Music needs R580 or newer.
 
 PORTABLE
   Everything lives in this folder: runtime\\, models\\, songs\\, settings.json.
@@ -52,6 +55,10 @@ LICENCES
   (non-commercial use only); their licence files are in models\\<name>\\ after
   Setup has run. The YuE2 code is Apache-2.0. Gokuk's score reader is adapted
   from YuE2's abc_tools.py; see licences\\.
+  ACE Music V1 Flash is licensed under the ACE Music v1 Flash Community License
+  Agreement, Copyright (c) 2026 TimeDomain, Inc. All Rights Reserved. The
+  agreement is in models\\ACE-Music-V1-Flash\\LICENSE after Setup has run; its
+  code (the acemusic package) is Apache-2.0. ACE Music: https://acemusic.ai
 """
 
 

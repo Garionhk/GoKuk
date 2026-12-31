@@ -25,13 +25,38 @@ def test_song_job_uses_profile(tmp_path, monkeypatch):
     cfg.set("performance", "low")
     assert rq.song_job(cfg, style="s", lyrics="l", cot="full", seed=1, output_dir=tmp_path)["memory"] == "low"
     assert job["cot"] == "melody" and job["abc"] == "X:1"
-    assert job["model_dir"].endswith("YuE2-3B")
+    assert job["model_dir"].endswith("YuE2-3B") and job["model"] == "yue2"
+
+
+def test_ace_song_job_and_model_choice(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOKUK_ROOT", str(tmp_path))
+    cfg = Config(tmp_path / "settings.json")
+    job = rq.song_job(cfg, style="s", lyrics="l", cot="full", seed=3, output_dir=tmp_path / "o",
+                      model="acemusic")
+    assert job["model"] == "acemusic" and job["model_dir"].endswith(paths.ACE_MODELS)
+    assert "vae_dir" not in job and job["backend"] == "torch"
+    assert paths.acemusic_python() == tmp_path.resolve() / "runtime" / "acemusic" / "python.exe"
+    assert rq.pick_model("acemusic", ["yue2", "acemusic"]) == "acemusic"
+    assert rq.pick_model("acemusic", ["yue2"]) == "yue2"           # not installed: fall back
+    assert rq.pick_model(None, ["acemusic"]) == "acemusic"
+
+
+def test_ready_with_either_song_model(tmp_path, monkeypatch):
+    from app.install_state import ESSENTIAL, InstallState
+
+    monkeypatch.setenv("GOKUK_ROOT", str(tmp_path))
+    for f in ESSENTIAL["ace"]:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_bytes(b"x")
+    (tmp_path / "setup_state.json").write_text(json.dumps({"components": ["ace", "song"]}))
+    state = InstallState.load()
+    assert state.ready and state.song_models == ["acemusic"] and "song" in state.missing
 
 
 def test_worker_versions_match_the_window():
     from app.jobs.worker_proc import EXPECTED_WORKER_VERSION, worker_version
 
-    for name in ("yue2", "sheetsage"):
+    for name in ("yue2", "acemusic", "sheetsage"):
         assert worker_version(ROOT / "workers" / f"{name}_worker.py") == EXPECTED_WORKER_VERSION
 
 
@@ -118,3 +143,29 @@ def test_song_settings_come_from_the_run(tmp_path):
     assert settings.score == "chord-free" and settings.source_path == "D:/music/orig.mp3"
     (folder / Song.INPUT_SCORE).write_text("full score with chords", encoding="utf-8")
     assert Song.load(folder).settings().score == "full score with chords"      # preferred over job.json
+
+
+def test_song_records_its_model(tmp_path):
+    old = Song(tmp_path / "old", title="made before v2")
+    assert old.model == "yue2"                      # older songs were all made by YuE2
+    folder = tmp_path / "new"
+    folder.mkdir()
+    song = Song(folder, title="ace")
+    song.extra["model"] = "acemusic"
+    song.save()
+    loaded = Song.load(folder)
+    assert loaded.model == "acemusic" and rq.MODEL_BADGES[loaded.model] == "ACE Music"
+
+
+def test_only_ace_music_makes_instrumentals(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("GOKUK_ROOT", str(tmp_path))
+    cfg = Config(tmp_path / "settings.json")
+    job = rq.song_job(cfg, style="pop, piano", lyrics="ignored", cot="full", seed=1, output_dir=tmp_path,
+                      model="acemusic", instrumental=True)
+    assert job["lyrics"] == "[Instrumental]" and job["style"] == "pop, piano, instrumental"
+    assert rq.can_be_instrumental("acemusic") and not rq.can_be_instrumental("yue2")
+    with pytest.raises(ValueError):
+        rq.song_job(cfg, style="pop", lyrics="", cot="full", seed=1, output_dir=tmp_path, model="yue2",
+                    instrumental=True)

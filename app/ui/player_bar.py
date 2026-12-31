@@ -13,8 +13,23 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from app.i18n import t
+from app.jobs import requests as rq
 from app.songs import Song
 from app.ui import theme
+
+
+#: The most lines of text under the title; the rest is in the tooltip. A style can
+#: hold many lines (pasted lyrics), and an unlimited label stretched the whole bar.
+MAX_LINES = 5
+
+
+def first_lines(text: str, limit: int = MAX_LINES) -> str:
+    """At most ``limit`` non-empty lines of ``text``, with "…" when some were left out."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    shown = lines[:limit]
+    if len(lines) > limit:
+        shown[-1] = shown[-1] + " …"
+    return "\n".join(shown)
 
 
 def clock(ms: int) -> str:
@@ -100,6 +115,10 @@ class PlayerBar(QFrame):
         self.title.setStyleSheet("font-weight:700;font-size:13.5px;")
         self.title.setMaximumWidth(260)
         info.addWidget(self.title)
+        self.made_by = QLabel("")
+        self.made_by.setStyleSheet(f"color:{theme.ACCENT};font-size:11.5px;font-weight:600;")
+        self.made_by.setVisible(False)
+        info.addWidget(self.made_by)
         self.subtitle = QLabel(t("Make a song, or pick one from the Library"))
         self.subtitle.setObjectName("Hint")
         self.subtitle.setMaximumWidth(260)
@@ -139,7 +158,9 @@ class PlayerBar(QFrame):
         self.file_path = ""
         self.title.setText(song.title)
         self.title.setToolTip(song.title)
-        self.subtitle.setText(song.style)
+        self.made_by.setText(t("Made with {model}", model=t(rq.MODEL_NAMES.get(song.model, song.model))))
+        self.made_by.setVisible(True)
+        self.subtitle.setText(first_lines(song.style))
         self.subtitle.setToolTip(song.style)
         self.wave.set_peaks(song.peaks())
         self.player.setSource(QUrl.fromLocalFile(str(song.audio)))
@@ -152,7 +173,9 @@ class PlayerBar(QFrame):
         self.song = None
         self.file_path = str(path)
         self.title.setText(title)
-        self.subtitle.setText(subtitle)
+        self.made_by.setVisible(False)
+        self.subtitle.setText(first_lines(subtitle))
+        self.subtitle.setToolTip(subtitle)
         self.wave.set_peaks([])
         self.player.setSource(QUrl.fromLocalFile(str(path)))
         self.play_btn.setEnabled(True)
@@ -165,6 +188,7 @@ class PlayerBar(QFrame):
             self.player.setSource(QUrl())
             self.song = None
             self.title.setText(t("Nothing playing"))
+            self.made_by.setVisible(False)
             self.subtitle.setText("")
             self.wave.set_peaks([])
             self.play_btn.setEnabled(False)

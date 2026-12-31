@@ -1,6 +1,7 @@
 """Gokuk - make songs from style and lyrics, and covers from recordings.
 
 Start it with:   python Gokuk.py   (or double-click Gokuk.exe)
+Without a window, serving the local API only:   python Gokuk.py --api   (Gokuk.exe --api)
 
 Needs Gokuk Setup to have run first; if it hasn't, Gokuk says so and offers to
 open it.
@@ -115,6 +116,10 @@ def _smoke_shot(app, window) -> None:
 
 def main() -> int:
     _make_console_utf8_safe()
+    if "--api" in sys.argv[1:]:
+        from app.api import run_headless
+
+        return run_headless(sys.argv[1:])
 
     from PySide6.QtWidgets import QApplication
 

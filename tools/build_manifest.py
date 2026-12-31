@@ -2,7 +2,9 @@
 
 Run by the maintainer, never on a user's machine:
 
-    python tools/build_manifest.py
+    python tools/build_manifest.py              # everything
+    python tools/build_manifest.py --only ace   # just these components; the rest of
+                                                # catalog.json is kept exactly as it is
 
 Needs Python 3.11+ (tomllib), network access, and ``uv`` on PATH or in
 ``spike/uv``. What it does:
@@ -21,6 +23,7 @@ catalog.json shows exactly what a new Gokuk release will download.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -43,6 +46,11 @@ YUE2_WHEEL = ("https://github.com/multimodal-art-projection/YuE/releases/downloa
               "yue2-v0.1.6/yue2_infer-0.1.6-py3-none-any.whl")
 FFMPEG = ("https://github.com/GyanD/codexffmpeg/releases/download/6.1.1/"
           "ffmpeg-6.1.1-full_build-shared.zip")
+# ACE Music V1 Flash: the acemusic package is not on PyPI, so it is pinned to a commit
+# of its repository and built from GitHub's tarball of that commit during Setup.
+PY_ACE = "3.12.14"
+ACE_GIT = "https://github.com/ACE-Music/ACE-Music-V1-Flash"
+ACE_COMMIT = "9354d79f0c4bb25ceb14e4a96ebf69d5f9c74c3c"
 
 ENVS = {
     "yue2": {
@@ -62,15 +70,49 @@ ENVS = {
         ],
         "index": "https://download.pytorch.org/whl/cu128",   # cu128 also covers RTX 50-series (sm_120)
     },
+    "acemusic": {
+        "python": PY_ACE,
+        # It cannot share YuE2's environment: yue2-infer pins numpy 2.2.6, acemusic needs
+        # numpy>=2.3, transformers>=5.20 and torch>=2.14. Torch and triton-windows are the
+        # pair ACE Music's own Windows extra is checked with; triton lets the DiT's
+        # flash-linear-attention kernels and the nanovllm runtime run on Windows.
+        "requirements": [
+            f"acemusic[pytorch] @ git+{ACE_GIT}@{ACE_COMMIT}",
+            "torch==2.14.0", "triton-windows==3.8.0.post29",
+            "setuptools>=68",          # builds acemusic from its source during Setup
+        ],
+        "index": "https://download.pytorch.org/whl/cu130",   # CUDA 13: NVIDIA driver 580 or newer
+        "component": "ace",
+    },
 }
 
+#: HuggingFace repository -> (component, only these paths or None for all).
 MODELS = {
-    "YuE2-3B": "song",
-    "YuE2-Vae": "song",
-    "SheetSage2": "cover",
-    "MERT-v2-FullSong": "cover",
-    "YuE2-Vae-legacy": "legacy",
+    "m-a-p/YuE2-3B": ("song", None),
+    "m-a-p/YuE2-Vae": ("song", None),
+    "m-a-p/SheetSage2": ("cover", None),
+    "m-a-p/MERT-v2-FullSong": ("cover", None),
+    "m-a-p/YuE2-Vae-legacy": ("legacy", None),
+    # The BF16 language model, DiT and decoder. Gokuk runs the LM on nanovllm (which packs
+    # it to 4 bits as it loads) or Transformers (BF16 only), so the drafter and the
+    # pre-quantized lm-* folders, for vLLM and MLX, are left out: about 10.5 of 25 GB.
+    "ACE-Music/ACE-Music-V1-Flash": ("ace", ("lm/", "dit/", "decoder/", "config.json", "README.md",
+                                             "LICENSE", "LICENSE-APACHE-2.0.txt")),
 }
+
+COMPONENTS = [
+    # uv installs every environment; whichever song model is chosen needs it.
+    {"id": "base", "label": "Installer tools", "required": True, "default": True, "hidden": True,
+     "detail": "uv, which installs the Python libraries"},
+    {"id": "song", "label": "YuE2", "required": False, "default": True, "choice": "model",
+     "detail": "Style + lyrics to a finished song with YuE2 (song model)"},
+    {"id": "ace", "label": "ACE Music V1 Flash", "required": False, "default": False, "choice": "model",
+     "detail": "Style + lyrics to a finished song with ACE Music V1 Flash (song model, needs NVIDIA driver 580+)"},
+    {"id": "cover", "label": "Cover maker", "required": False, "default": True,
+     "detail": "Turn a recording into a new song with its melody (SheetSage2)"},
+    {"id": "legacy", "label": "Benchmark decoder", "required": False, "default": False,
+     "detail": "The paper's evaluation decoder - most people never need it"},
+]
 #: Files in the model repos Gokuk never needs.
 MODEL_SKIP_PREFIXES = ("assets/", "render_assets/", "examples/", "benchmarks/")
 MODEL_SKIP_SUFFIXES = (".whl", ".md", ".png", ".jpg", ".gif", ".pdf")
@@ -126,6 +168,16 @@ def compile_env(name: str, spec: dict) -> dict:
     data = tomllib.loads(lock.read_text(encoding="utf-8"))
     wheels = []
     for package in data["packages"]:
+        if "vcs" in package:
+            # A git dependency: GitHub's tarball of that exact commit, built during Setup.
+            vcs = package["vcs"]
+            repo = vcs["url"].removeprefix("git+").split("@")[0].removesuffix(".git")
+            url = f"{repo}/archive/{vcs['commit-id']}.tar.gz"
+            size, sha = hash_remote(url)
+            wheels.append({"name": package["name"], "url": url, "size": size, "sha256": sha,
+                           "build": True})
+            print(f"  {package['name']}: git {vcs['commit-id'][:10]}, built during Setup")
+            continue
         if "archive" in package:
             entry = package["archive"]
             wheels.append({"name": package["name"], "url": entry["url"],
@@ -151,7 +203,7 @@ def compile_env(name: str, spec: dict) -> dict:
             # The PyTorch index mirrors some small wheels without metadata.
             size, sha = hash_remote(url)
         wheels.append({"name": package["name"], "url": url, "size": size, "sha256": sha})
-    component = "song" if name == "yue2" else "cover"
+    component = spec.get("component") or ("song" if name == "yue2" else "cover")
     return {"id": f"env:{name}", "kind": "wheels", "component": component,
             "python": f"runtime/{name}/python.exe", "lock": f"setup/locks/{lock.name}",
             "size": sum(w["size"] for w in wheels), "wheels": wheels}
@@ -186,59 +238,81 @@ def pick_wheel(wheels: list[dict], tag: str) -> dict | None:
     return ranked[0] if ranked and score(ranked[0]["url"]) else None
 
 
-def model(repo: str, component: str) -> dict:
-    info = get_json(f"https://huggingface.co/api/models/m-a-p/{repo}")
+def model(repo_id: str, component: str, only: tuple[str, ...] | None = None) -> dict:
+    repo = repo_id.split("/", 1)[1]
+    info = get_json(f"https://huggingface.co/api/models/{repo_id}")
     sha = info["sha"]
-    tree = get_json(f"https://huggingface.co/api/models/m-a-p/{repo}/tree/{sha}?recursive=true")
+    tree = get_json(f"https://huggingface.co/api/models/{repo_id}/tree/{sha}?recursive=true")
     files = []
     for entry in tree:
         path = entry["path"]
         if entry["type"] != "file" or path.startswith(MODEL_SKIP_PREFIXES):
             continue
+        if only is not None and not any(path == p or (p.endswith("/") and path.startswith(p)) for p in only):
+            continue
         if path.endswith(MODEL_SKIP_SUFFIXES) and path not in MODEL_KEEP:
             continue
         lfs = entry.get("lfs") or {}
         files.append({"path": path, "size": entry["size"], "sha256": lfs.get("oid", ""),
-                      "url": f"https://huggingface.co/m-a-p/{repo}/resolve/{sha}/{path}"})
+                      "url": f"https://huggingface.co/{repo_id}/resolve/{sha}/{path}"})
     print(f"  {repo}@{sha[:10]}: {len(files)} files, {sum(f['size'] for f in files):,} bytes")
-    return {"id": f"model:{repo}", "kind": "model", "component": component, "repo": f"m-a-p/{repo}",
+    return {"id": f"model:{repo}", "kind": "model", "component": component, "repo": repo_id,
             "revision": sha, "dest": f"models/{repo}", "size": sum(f["size"] for f in files),
             "files": files}
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Write setup/catalog.json")
+    parser.add_argument("--only", nargs="+", metavar="COMPONENT",
+                        help="rebuild only the items of these components and keep the others "
+                             "exactly as they are in the current catalog.json")
+    only = set(parser.parse_args().only or [])
+    wanted = (lambda component: component in only) if only else (lambda component: True)
+
     pbs = "https://github.com/astral-sh/python-build-standalone/releases/download"
     items = []
     print("Models")
     # Models first: they are the biggest downloads, so Setup starts on them.
-    for repo, component in MODELS.items():
-        items.append(model(repo, component))
+    for repo, (component, paths) in MODELS.items():
+        if wanted(component):
+            items.append(model(repo, component, paths))
     print("Archives")
-    items += [
-        archive("tool:uv", f"https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/"
-                f"uv-x86_64-pc-windows-msvc.zip", "runtime/uv", None, "song"),
-        archive("python:yue2", f"{pbs}/{PBS_RELEASE}/cpython-{PY_YUE2}%2B{PBS_RELEASE}-"
-                f"x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "runtime/yue2", "python", "song"),
-        archive("python:sheetsage", f"{pbs}/{PBS_RELEASE}/cpython-{PY_SHEETSAGE}%2B{PBS_RELEASE}-"
-                f"x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "runtime/sheetsage", "python", "cover"),
-        archive("tool:ffmpeg", FFMPEG, "runtime/ffmpeg", "ffmpeg-6.1.1-full_build-shared", "cover"),
+    archives = [
+        ("tool:uv", f"https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/"
+         f"uv-x86_64-pc-windows-msvc.zip", "runtime/uv", None, "base"),
+        ("python:yue2", f"{pbs}/{PBS_RELEASE}/cpython-{PY_YUE2}%2B{PBS_RELEASE}-"
+         f"x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "runtime/yue2", "python", "song"),
+        ("python:acemusic", f"{pbs}/{PBS_RELEASE}/cpython-{PY_ACE}%2B{PBS_RELEASE}-"
+         f"x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "runtime/acemusic", "python", "ace"),
+        ("python:sheetsage", f"{pbs}/{PBS_RELEASE}/cpython-{PY_SHEETSAGE}%2B{PBS_RELEASE}-"
+         f"x86_64-pc-windows-msvc-install_only_stripped.tar.gz", "runtime/sheetsage", "python", "cover"),
+        ("tool:ffmpeg", FFMPEG, "runtime/ffmpeg", "ffmpeg-6.1.1-full_build-shared", "cover"),
     ]
+    items += [archive(*entry) for entry in archives if wanted(entry[4])]
     print("Environments")
     for name, spec in ENVS.items():
-        items.append(compile_env(name, spec))
+        if wanted(spec.get("component") or ("song" if name == "yue2" else "cover")):
+            items.append(compile_env(name, spec))
 
-    catalog = {
-        "schema": 1,
-        "components": [
-            {"id": "song", "label": "Song creation", "required": True, "default": True,
-             "detail": "Style + lyrics to a finished song (YuE2)"},
-            {"id": "cover", "label": "Cover maker", "required": False, "default": True,
-             "detail": "Turn a recording into a new song with its melody (SheetSage2)"},
-            {"id": "legacy", "label": "Benchmark decoder", "required": False, "default": False,
-             "detail": "The paper's evaluation decoder - most people never need it"},
-        ],
-        "items": items,
-    }
+    if only:
+        # Keep every other item byte for byte: a partial rebuild must not move the
+        # pins of environments that were tested and shipped.
+        old = json.loads(CATALOG.read_text(encoding="utf-8"))
+        component_of = {entry[0]: entry[4] for entry in archives}
+        kept = []
+        for item in old["items"]:
+            item["component"] = component_of.get(item["id"], item["component"])
+            if not wanted(item["component"]):
+                kept.append(item)
+        order = [i["id"] for i in old["items"]]
+        fresh = {i["id"] for i in items}
+        items = kept + items
+        # Stable order: old items where they were, new ones after the models of their kind.
+        rank = {"model": 0, "archive": 1, "wheels": 2}
+        items.sort(key=lambda i: (rank[i["kind"]], order.index(i["id"]) if i["id"] in order else len(order)))
+        print(f"Rebuilt {len(fresh)} items for {', '.join(sorted(only))}; kept {len(kept)}")
+
+    catalog = {"schema": 1, "components": COMPONENTS, "items": items}
     CATALOG.write_text(json.dumps(catalog, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     total = sum(i["size"] for i in items)
     print(f"Wrote {CATALOG} - {len(items)} items, {total / 2**30:.2f} GiB")

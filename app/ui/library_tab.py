@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.i18n import N, t
+from app.jobs import requests as rq
 from app.songs import Song
 from app.ui.widgets import open_folder
 
@@ -76,6 +77,7 @@ class LibraryTab(QWidget):
         if kind in ("song", "cover", "plan") and song.kind != kind:
             return False
         if query:
-            haystack = f"{song.title}\n{song.style}\n{song.lyrics}".lower()
+            model = rq.MODEL_NAMES.get(song.model, song.model)
+            haystack = f"{song.title}\n{song.style}\n{song.lyrics}\n{model}\n{t(model)}".lower()
             return all(word in haystack for word in query.split())
         return True

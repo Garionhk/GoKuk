@@ -21,6 +21,9 @@ DEFAULTS: dict[str, Any] = {
     "last_style": {},
     "last_lyrics": "",
     "last_cover_style": {},
+    "model": "yue2",                 # yue2 | acemusic - the Create tab's song model
+    "cover_model": "yue2",           # the same for the Cover tab
+    "instrumental": False,
     "planning": "full",
     "cfg_scale": None,
     "takes": 1,
@@ -28,6 +31,11 @@ DEFAULTS: dict[str, Any] = {
     "seed_locked": False,
     "seed": 831001,
     "window": None,
+    # The local API (app/api.py): off unless switched on in Settings.
+    "api_enabled": False,
+    "api_host": "127.0.0.1",
+    "api_port": 7867,
+    "api_token": "",
 }
 
 

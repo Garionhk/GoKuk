@@ -40,16 +40,65 @@ def take_seeds(count: int, first: int | None = None) -> list[int]:
     return seeds
 
 
+#: The song models Gokuk can drive. The id is also the worker's name
+#: (workers/<id>_worker.py) and what song.json / job.json record as "model".
+MODELS = [
+    ("yue2", N("YuE2")),
+    ("acemusic", N("ACE Music V1 Flash")),
+]
+MODEL_NAMES = dict(MODELS)
+#: Short names for badges and the player.
+MODEL_BADGES = {"yue2": N("YuE2"), "acemusic": N("ACE Music")}
+SONG_WORKERS = {model for model, _ in MODELS}
+
+
+def pick_model(wanted: str | None, installed: list[str]) -> str:
+    """The model to use: the one asked for if it is installed, else the first installed."""
+    if wanted in installed:
+        return wanted
+    return installed[0] if installed else "yue2"
+
+
+#: What an instrumental (no vocals) song sends as lyrics, per model. Only ACE Music can
+#: make one: lyrics that are only section tags become its [Instrumental] mode. YuE2
+#: cannot make a song without lyrics, so it is not offered there.
+INSTRUMENTAL_LYRICS = {"acemusic": "[Instrumental]"}
+
+
+def can_be_instrumental(model: str) -> bool:
+    return model in INSTRUMENTAL_LYRICS
+
+
+def instrumental_style(style: str) -> str:
+    """The style line for an instrumental: it says so, once."""
+    style = (style or "").strip().rstrip(",")
+    if "instrumental" in style.lower():
+        return style
+    return f"{style}, instrumental" if style else "instrumental"
+
+
 def song_job(cfg: Config, *, style: str, lyrics: str, cot: str, seed: int, output_dir,
-             abc: str | None = None, stage: str = "audio", cfg_scale: float | None = None) -> dict:
-    decoder = "YuE2-Vae-legacy" if cfg.get("decoder") == "legacy" else "YuE2-Vae"
-    return {
+             abc: str | None = None, stage: str = "audio", cfg_scale: float | None = None,
+             model: str = "yue2", instrumental: bool = False) -> dict:
+    if instrumental:
+        if not can_be_instrumental(model):
+            raise ValueError(f"{model} cannot make a song without lyrics - use ACE Music for instrumentals")
+        style = instrumental_style(style)
+        lyrics = INSTRUMENTAL_LYRICS[model]
+    common = {
+        "model": model, "instrumental": bool(instrumental),
         "style": style, "lyrics": lyrics, "cot": cot, "seed": int(seed), "abc": abc,
         "cfg_scale": cfg_scale, "stage": stage, "output_dir": str(output_dir),
+        "memory": memory_mode(cfg), "backend": cfg.get("backend", "torch"),
+    }
+    if model == "acemusic":
+        return {**common, "model_dir": str(paths.models_dir() / paths.ACE_MODELS)}
+    decoder = "YuE2-Vae-legacy" if cfg.get("decoder") == "legacy" else "YuE2-Vae"
+    return {
+        **common,
         "model_dir": str(paths.models_dir() / "YuE2-3B"),
         "vae_dir": str(paths.models_dir() / decoder),
-        "memory": memory_mode(cfg),
-        "backend": cfg.get("backend", "torch"), "verify_hashes": False,
+        "verify_hashes": False,
     }
 
 

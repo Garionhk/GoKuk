@@ -228,6 +228,8 @@ class SetupWindow(QMainWindow):
         layout.addWidget(heading(t("What to include")))
         self.cards: list[ComponentCard] = []
         for component in self.catalog.components:
+            if component.hidden:
+                continue
             card = ComponentCard(component, self.catalog, component.id in state.components)
             card.changed.connect(self._recalculate)
             self.cards.append(card)
@@ -248,11 +250,16 @@ class SetupWindow(QMainWindow):
         layout.addWidget(self.warnings)
 
         # --- licence and options ---------------------------------------------
-        self.licence = Switch(t("I understand the models are licensed CC BY-NC 4.0 - "
-                                "non-commercial use only."))
+        self.licence = Switch(t("I accept the licences of the models I install."))
         self.licence.setStyleSheet(self.licence.styleSheet().replace("font-weight:600", "font-weight:400"))
         self.licence.toggled.connect(self._recalculate)
         layout.addWidget(self.licence)
+        licence_note = QLabel(t("YuE2 and SheetSage2: CC BY-NC 4.0, non-commercial use only. "
+                                "ACE Music V1 Flash: the ACE Music v1 Flash Community License Agreement, "
+                                "saved with its download."))
+        licence_note.setObjectName("Hint")
+        licence_note.setWordWrap(True)
+        layout.addWidget(licence_note)
         self.clean = Switch(t("Delete installer files afterwards (saves about 6 GB)"))
         self.clean.setStyleSheet(self.licence.styleSheet())
         self.clean.setChecked(True)
@@ -368,7 +375,8 @@ class SetupWindow(QMainWindow):
 
     # --- choices ---------------------------------------------------------
     def _selected(self) -> list[str]:
-        return [c.component.id for c in self.cards if c.checked]
+        hidden = [c.id for c in self.catalog.components if c.hidden]
+        return hidden + [c.component.id for c in self.cards if c.checked]
 
     def _todo_bytes(self) -> int:
         installer = Installer(self.catalog, self.root, self._selected())
@@ -400,8 +408,13 @@ class SetupWindow(QMainWindow):
                            "move the folder to a plain path like D:\\Gokuk."))
         self.warnings.setText("\n".join(notes))
         level, _ = gpu_info.verdict(self.gpu)
-        self.install_btn.setEnabled(self.licence.isChecked())
-        self.install_btn.setToolTip("" if self.licence.isChecked()
+        no_model = bool(self.catalog.missing_choices(self._selected()))
+        if no_model:
+            notes.append(t("⚠  Choose at least one song model: YuE2, ACE Music, or both."))
+            self.warnings.setText("\n".join(notes))
+        self.install_btn.setEnabled(self.licence.isChecked() and not no_model)
+        self.install_btn.setToolTip(t("Choose at least one song model") if no_model
+                                    else "" if self.licence.isChecked()
                                     else t("Tick the licence box first"))
         if level == "bad":
             self.install_btn.setText(t("Install anyway"))

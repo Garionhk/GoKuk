@@ -260,6 +260,10 @@ class Installer:
         if any(i.id == "env:yue2" for i in self.items):
             checks.append((self.path("runtime/yue2/python.exe"),
                            "import torch, yue2, soundfile; print('yue2', torch.__version__, torch.cuda.is_available())"))
+        if any(i.id == "env:acemusic" for i in self.items):
+            checks.append((self.path("runtime/acemusic/python.exe"),
+                           "import torch, acemusic.pipeline, soundfile; "
+                           "print('acemusic', torch.__version__, torch.cuda.is_available())"))
         if any(i.id == "env:sheetsage" for i in self.items):
             checks.append((self.path("runtime/sheetsage/python.exe"),
                            "import torch, transformers, pretty_midi, soundfile; "

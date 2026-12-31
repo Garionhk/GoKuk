@@ -18,7 +18,12 @@ from PySide6.QtCore import QObject, Signal
 
 from app.jobs.worker_proc import WorkerProcess
 
-RETRY_HINTS = ("cuda graph", "cudagraph", "cudnn", "graphar", "flash", "cublas", "_scaled_mm")
+#: Workers that make songs: both take the memory and backend fields, so both get
+#: the two recoveries below.
+SONG_WORKERS = ("yue2", "acemusic")
+
+RETRY_HINTS = ("cuda graph", "cudagraph", "cudnn", "graphar", "flash", "cublas", "_scaled_mm",
+               "nanovllm", "triton")
 
 
 @dataclass
@@ -63,6 +68,18 @@ class Engine(QObject):
         if self.process:
             self.process.cancel()
 
+    def cancel(self, job: Job) -> bool:
+        """Stop one job: drop it from the queue, or stop it if it is running."""
+        if job in self.queue:
+            self.queue.remove(job)
+            if job.on_fail:
+                job.on_fail({"type": "error", "kind": "cancelled", "message": "Cancelled", "queued": True})
+            return True
+        if job is self.current and self.process:
+            self.process.cancel()
+            return True
+        return False
+
     def _next(self) -> None:
         if not self.queue:
             if self.current is not None:
@@ -95,7 +112,7 @@ class Engine(QObject):
 
     def _failed(self, job: Job, event: dict) -> None:
         message = (event.get("message") or "").lower()
-        if (job.worker == "yue2" and event.get("kind") == "out_of_memory"
+        if (job.worker in SONG_WORKERS and event.get("kind") == "out_of_memory"
                 and job.data.get("memory") != "low" and not job.meta.get("memory_retry")):
             # Same song, same seed - only slower. Worth it rather than failing.
             job.meta["memory_retry"] = True
@@ -105,7 +122,7 @@ class Engine(QObject):
                 job.on_retry("memory")
             self._relaunch(job)
             return
-        if (job.worker == "yue2" and not job.retried and event.get("kind") in ("unknown", "crashed")
+        if (job.worker in SONG_WORKERS and not job.retried and event.get("kind") in ("unknown", "crashed")
                 and job.data.get("backend", "torch") == "torch" and any(h in message for h in RETRY_HINTS)):
             job.retried = True
             job.data = dict(job.data, backend="torch-eager")

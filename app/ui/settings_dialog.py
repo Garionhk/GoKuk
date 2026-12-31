@@ -1,12 +1,14 @@
-"""Settings: language, how hard to push the graphics card, and repairs."""
+"""Settings: language, how hard to push the graphics card, the local API, and repairs."""
 from __future__ import annotations
 
 import shutil
 import subprocess
 import sys
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+    QVBoxLayout,
 )
 
 from app import gpu, i18n, paths
@@ -31,7 +33,7 @@ class SettingsDialog(QDialog):
         self.cfg = cfg
         self.language_changed = False
         self.setWindowTitle(t("Settings"))
-        self.resize(560, 560)
+        self.resize(560, 700)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(10)
@@ -69,6 +71,35 @@ class SettingsDialog(QDialog):
         if not (paths.models_dir() / "YuE2-Vae-legacy" / "model.safetensors").is_file():
             self.decoder.model().item(1).setEnabled(False)
         layout.addWidget(self.decoder)
+
+        layout.addSpacing(6)
+        layout.addWidget(heading(t("Local API")))
+        self.api_enabled = QCheckBox(t("Let other programs make songs through the local API"))
+        self.api_enabled.setChecked(bool(cfg.get("api_enabled")))
+        layout.addWidget(self.api_enabled)
+        api_row = QHBoxLayout()
+        api_row.addWidget(QLabel(t("Port")))
+        self.api_port = QSpinBox()
+        self.api_port.setRange(1024, 65535)
+        self.api_port.setValue(int(cfg.get("api_port") or 7867))
+        api_row.addWidget(self.api_port)
+        api_row.addSpacing(10)
+        api_row.addWidget(QLabel(t("Access token")))
+        self.api_token = QLineEdit(cfg.get("api_token") or "")
+        self.api_token.setPlaceholderText(t("optional - required by every request if set"))
+        api_row.addWidget(self.api_token, 1)
+        new_token = QPushButton(t("New"))
+        new_token.setToolTip(t("Make a random access token"))
+        new_token.clicked.connect(self._new_token)
+        api_row.addWidget(new_token)
+        layout.addLayout(api_row)
+        self.api_hint = QLabel("")
+        self.api_hint.setObjectName("Hint")
+        self.api_hint.setWordWrap(True)
+        self.api_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.api_hint)
+        self.api_port.valueChanged.connect(self._api_hint)
+        self._api_hint()
 
         layout.addSpacing(6)
         layout.addWidget(heading(t("Maintenance")))
@@ -111,7 +142,20 @@ class SettingsDialog(QDialog):
         combo.setCurrentIndex(max(0, combo.findData(current)))
         return combo
 
+    def _api_hint(self) -> None:
+        host = self.cfg.get("api_host") or "127.0.0.1"
+        self.api_hint.setText(t("Only this computer can reach it, at {url}. The README lists every request.",
+                                url=f"http://{host}:{self.api_port.value()}/api/v1"))
+
+    def _new_token(self) -> None:
+        import secrets
+
+        self.api_token.setText(secrets.token_urlsafe(24))
+
     def _save(self) -> None:
+        self.cfg.set("api_enabled", self.api_enabled.isChecked())
+        self.cfg.set("api_port", self.api_port.value())
+        self.cfg.set("api_token", self.api_token.text().strip())
         self.cfg.set("performance", self.performance.currentData())
         self.cfg.set("backend", self.backend.currentData())
         self.cfg.set("decoder", self.decoder.currentData())

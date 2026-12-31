@@ -77,6 +77,14 @@ def yue2_python() -> Path:
     return runtime_dir() / "yue2" / "python.exe"
 
 
+def acemusic_python() -> Path:
+    return runtime_dir() / "acemusic" / "python.exe"
+
+
+#: Folder (under models/) holding ACE Music V1 Flash's lm/, dit/ and decoder/.
+ACE_MODELS = "ACE-Music-V1-Flash"
+
+
 def sheetsage_python() -> Path:
     return runtime_dir() / "sheetsage" / "python.exe"
 

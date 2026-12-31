@@ -16,6 +16,9 @@ from app import paths
 ESSENTIAL = {
     "song": ["runtime/yue2/python.exe", "models/YuE2-3B/model.safetensors",
              "models/YuE2-Vae/model.safetensors"],
+    "ace": ["runtime/acemusic/python.exe", "models/ACE-Music-V1-Flash/lm/model.safetensors",
+            "models/ACE-Music-V1-Flash/dit/weights.safetensors",
+            "models/ACE-Music-V1-Flash/decoder/weights.safetensors"],
     "cover": ["runtime/sheetsage/python.exe", "runtime/ffmpeg/bin/ffmpeg.exe",
               "models/SheetSage2/model.safetensors", "models/MERT-v2-FullSong/model.safetensors"],
     "legacy": ["models/YuE2-Vae-legacy/model.safetensors"],
@@ -47,8 +50,14 @@ class InstallState:
 
     @property
     def ready(self) -> bool:
-        """Song creation is the minimum Gokuk can do anything with."""
-        return "song" in self.components
+        """A song model - YuE2, ACE Music or both - is the minimum Gokuk can do anything with."""
+        return bool(self.song_models)
+
+    @property
+    def song_models(self) -> list[str]:
+        """The song models installed, as the ids requests.MODELS uses."""
+        return [model for model, component in (("yue2", "song"), ("acemusic", "ace"))
+                if component in self.components]
 
     def has(self, component: str) -> bool:
         return component in self.components

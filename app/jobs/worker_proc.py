@@ -67,6 +67,10 @@ def portable_environment(extra_path: list[Path] | None = None) -> QProcessEnviro
         "TEMP": str(tmp),
         "TMP": str(tmp),
         "YUE2_KIT": str(root),
+        # ACE Music keeps its settings and default output under these; inside the
+        # portable folder, not the user's profile.
+        "XDG_CONFIG_HOME": str(paths.cache_dir() / "config"),
+        "XDG_DATA_HOME": str(paths.cache_dir() / "data"),
     }
     for key, value in values.items():
         env.insert(key, value)
@@ -102,7 +106,8 @@ class WorkerProcess(QObject):
 
     # --- control ---------------------------------------------------------
     def start(self) -> None:
-        python = paths.yue2_python() if self.worker == "yue2" else paths.sheetsage_python()
+        python = {"yue2": paths.yue2_python(), "acemusic": paths.acemusic_python()}.get(
+            self.worker, paths.sheetsage_python())
         script = paths.workers_dir() / f"{self.worker}_worker.py"
         found = worker_version(script)
         if found != EXPECTED_WORKER_VERSION:

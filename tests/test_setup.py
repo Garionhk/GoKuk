@@ -20,14 +20,41 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_catalog_components_and_order():
     catalog = Catalog(ROOT / "setup" / "catalog.json")
     ids = {c.id for c in catalog.components}
-    assert {"song", "cover"} <= ids
-    song_only = {i.id for i in catalog.items_for([])}          # required component always included
+    assert {"song", "ace", "cover"} <= ids
+    always = {i.id for i in catalog.items_for([])}             # required component always included
+    assert always == {"tool:uv"}
+    song_only = {i.id for i in catalog.items_for(["song"])}
     assert "model:YuE2-3B" in song_only and "env:sheetsage" not in song_only
+    assert not any(i.startswith(("model:ACE", "env:acemusic")) for i in song_only)
+    ace_only = {i.id for i in catalog.items_for(["ace"])}
+    assert {"model:ACE-Music-V1-Flash", "python:acemusic", "env:acemusic", "tool:uv"} == ace_only
     installer = Installer(catalog, Path("Z:/does-not-exist"), ["song", "cover"])
     kinds = [i.kind for i in installer.plan()]
     assert kinds == sorted(kinds, key=["model", "archive", "wheels"].index)
     archives = [i.id for i in installer.plan() if i.kind == "archive"]
     assert archives[0] == "tool:uv"
+
+
+def test_at_least_one_song_model_must_be_chosen():
+    catalog = Catalog(ROOT / "setup" / "catalog.json")
+    assert {c.id for c in catalog.components if c.choice == "model"} == {"song", "ace"}
+    assert catalog.missing_choices(["cover"]) == ["model"]
+    assert catalog.missing_choices(["song"]) == catalog.missing_choices(["ace", "cover"]) == []
+    assert [c.id for c in catalog.components if c.hidden] == ["base"]
+
+
+def test_ace_environment_is_built_from_a_pinned_commit():
+    catalog = Catalog(ROOT / "setup" / "catalog.json")
+    env = next(i for i in catalog.items if i.id == "env:acemusic")
+    assert env.data["python"] == "runtime/acemusic/python.exe"
+    built = [w for w in env.data["wheels"] if w.get("build")]
+    assert [w["name"] for w in built] == ["acemusic"]
+    assert built[0]["url"].endswith(f"/archive/{build_manifest.ACE_COMMIT}.tar.gz")
+    names = {w["name"] for w in env.data["wheels"]}
+    assert {"torch", "transformers", "setuptools", "triton-windows"} <= names
+    weights = next(i for i in catalog.items if i.id == "model:ACE-Music-V1-Flash")
+    tops = {f["path"].split("/")[0] for f in weights.data["files"]}
+    assert {"lm", "dit", "decoder", "LICENSE"} <= tops and "drafter" not in tops
 
 
 def test_every_download_is_pinned():

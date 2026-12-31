@@ -38,6 +38,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1180, 760)
         self._build()
         self.engine.busy_changed.connect(self._busy)
+        self.api = None
+        self._apply_api(quiet=True)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._run_current)
         QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self._run_current)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self._settings)
@@ -220,8 +222,38 @@ class MainWindow(QMainWindow):
 
     def _settings(self) -> None:
         dialog = SettingsDialog(self.cfg, self)
-        if dialog.exec() and dialog.language_changed:
+        accepted = dialog.exec()
+        if accepted:
+            self._apply_api()
+        if accepted and dialog.language_changed:
             QMessageBox.information(self, t("Settings"), t("The new language is used the next time Gokuk starts."))
+
+    def _apply_api(self, quiet: bool = False) -> None:
+        """Start, restart or stop the local API to match the settings."""
+        from app.api import ApiServer, version
+
+        wanted = (bool(self.cfg.get("api_enabled")), self.cfg.get("api_host") or "127.0.0.1",
+                  int(self.cfg.get("api_port") or 7867), self.cfg.get("api_token") or "")
+        if self.api is not None and getattr(self.api, "settings", None) == wanted and self.api.running:
+            return
+        if self.api is not None:
+            self.api.stop()
+        if not wanted[0]:
+            self.api = None
+            return
+        self.api = ApiServer(self.engine, self.cfg, self.install, self.library, version=version(), parent=self)
+        self.api.song_saved.connect(lambda _song: self.library_changed())
+        try:
+            self.api.start(wanted[1], wanted[2], wanted[3])
+            self.api.settings = wanted
+        except OSError as error:
+            self.api = None
+            message = t("The local API could not start on port {port}: {why}. Choose another port in Settings.",
+                        port=wanted[2], why=str(error))
+            if quiet:
+                QTimer.singleShot(0, lambda: QMessageBox.warning(self, t("Local API"), message))
+            else:
+                QMessageBox.warning(self, t("Local API"), message)
 
     def closeEvent(self, event) -> None:
         if self.engine.busy:
@@ -233,6 +265,8 @@ class MainWindow(QMainWindow):
             if self.engine.process:
                 self.engine.process.proc.kill()
                 self.engine.process.proc.waitForFinished(5000)
+        if self.api is not None:
+            self.api.stop()
         self.create_tab.remember()
         self.cfg.save()
         event.accept()

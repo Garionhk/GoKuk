@@ -32,6 +32,8 @@ class Component:
     detail: str
     required: bool
     default: bool
+    hidden: bool = False      # shared pieces (uv) that are always installed, no card
+    choice: str = ""          # components sharing a choice: at least one must be picked
 
 
 @dataclass
@@ -74,7 +76,8 @@ class Catalog:
     def __init__(self, path: Path | str = CATALOG_PATH):
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         self.components = [Component(c["id"], c["label"], c.get("detail", ""),
-                                      bool(c.get("required")), bool(c.get("default")))
+                                      bool(c.get("required")), bool(c.get("default")),
+                                      bool(c.get("hidden")), c.get("choice", ""))
                            for c in raw["components"]]
         self.items = [Item(i["id"], i["kind"], i["component"], int(i["size"]), i)
                       for i in raw["items"]]
@@ -85,6 +88,13 @@ class Catalog:
     def items_for(self, components) -> list[Item]:
         wanted = set(components) | {c.id for c in self.components if c.required}
         return [i for i in self.items if i.component in wanted]
+
+    def missing_choices(self, components) -> list[str]:
+        """Choices (such as "model") none of whose components is among ``components``."""
+        picked = set(components)
+        choices = {c.choice for c in self.components if c.choice}
+        return sorted(choice for choice in choices
+                      if not any(c.id in picked for c in self.components if c.choice == choice))
 
     def download_bytes(self, components) -> int:
         return sum(i.size for i in self.items_for(components))

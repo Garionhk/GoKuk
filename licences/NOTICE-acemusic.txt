@@ -1,0 +1,8 @@
+ACE Music v1 Flash is licensed under the ACE Music v1 Flash Community License Agreement, Copyright © 2026 TimeDomain, Inc. All Rights Reserved.
+
+Gokuk does not ship the ACE Music weights or code. Gokuk Setup downloads them from
+https://huggingface.co/ACE-Music/ACE-Music-V1-Flash (weights, with the agreement in
+models/ACE-Music-V1-Flash/LICENSE) and https://github.com/ACE-Music/ACE-Music-V1-Flash
+(the acemusic Python package, Apache-2.0) when the ACE Music component is chosen.
+
+ACE Music: https://acemusic.ai

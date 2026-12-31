@@ -11,8 +11,10 @@ from PySide6.QtWidgets import (
 
 from app import songs as songlib
 from app.i18n import N, t
+from app.jobs import requests as rq
 from app.songs import Song
 from app.ui import theme
+from app.ui.player_bar import first_lines
 from app.ui.widgets import open_folder
 
 KIND_LABEL = {"song": N("Song"), "cover": N("Cover"), "plan": N("Score only")}
@@ -63,11 +65,16 @@ class SongCard(QFrame):
         self.title = QLabel(song.title)
         self.title.setStyleSheet("font-weight:700;font-size:13.5px;")
         top.addWidget(self.title, 1)
+        made_by = QLabel(t(rq.MODEL_BADGES.get(song.model, song.model)))
+        made_by.setObjectName("Badge")
+        made_by.setStyleSheet(f"color:{theme.ACCENT};border-color:{theme.ACCENT};")
+        made_by.setToolTip(t("Made with {model}", model=t(rq.MODEL_NAMES.get(song.model, song.model))))
+        top.addWidget(made_by)
         badge = QLabel(t(KIND_LABEL.get(song.kind, song.kind)))
         badge.setObjectName("Badge")
         top.addWidget(badge)
         text.addLayout(top)
-        style = QLabel(song.style)
+        style = QLabel(first_lines(song.style, 2))
         style.setObjectName("Hint")
         style.setToolTip(song.style)
         style.setMaximumWidth(520 if not compact else 260)

@@ -20,6 +20,7 @@ from app.jobs import requests as rq
 from app.jobs.engine import Job
 from app.songs import Song, SongSettings, title_from_lyrics
 from app.ui.lyrics_editor import LyricsEditor
+from app.ui.model_picker import ModelPicker
 from app.ui.progress_card import ProgressCard
 from app.ui.song_card import SongCard
 from app.ui.style_builder import StyleBuilder
@@ -89,6 +90,9 @@ class CreateTab(QWidget):
         self.title.setPlaceholderText(t("optional - the first line is used if empty"))
         title_row.addWidget(self.title, 1)
         mid.addLayout(title_row)
+        self.instrumental = Switch(t("Instrumental - no lyrics, no vocals"))
+        self.instrumental.toggled.connect(self._instrumental_changed)
+        mid.addWidget(self.instrumental)
         self.lyrics = LyricsEditor()
         mid.addWidget(self.lyrics, 1)
         layout.addWidget(mid_box, 1)
@@ -97,6 +101,9 @@ class CreateTab(QWidget):
         right = QVBoxLayout()
         right.setSpacing(10)
         opts_box, opts = panel(14, 8)
+        self.model = ModelPicker(self.cfg, self.window_.install.song_models)
+        self.model.changed.connect(self._model_changed)
+        opts.addWidget(self.model)
         self.more = Switch(t("More options"))
         opts.addWidget(self.more)
         self.options = QWidget()
@@ -208,8 +215,40 @@ class CreateTab(QWidget):
 
         holder = QWidget()
         holder.setLayout(right)
-        holder.setFixedWidth(430)
-        layout.addWidget(holder)
+        # With More options open and a job running this column needs ~950 px. On a
+        # shorter window it scrolls instead of squashing the panels on top of each other.
+        scroll.setMinimumHeight(120)
+        column = QScrollArea()
+        column.setWidgetResizable(True)
+        column.setFrameShape(QFrame.NoFrame)
+        column.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        column.setWidget(holder)
+        column.setFixedWidth(444)
+        layout.addWidget(column)
+
+    def _model_changed(self, model: str) -> None:
+        """Only ACE Music can make music without lyrics; YuE2 always needs some."""
+        able = rq.can_be_instrumental(model)
+        if not able:
+            self.instrumental.setChecked(False)
+        self.instrumental.setEnabled(able)
+        self.instrumental.setToolTip(
+            t("Make music without singing. The lyrics below are kept but not used.") if able
+            else t("Only ACE Music can make music without lyrics. Choose ACE Music V1 Flash as the model."))
+
+    def _instrumental_changed(self, on: bool) -> None:
+        self.lyrics.setEnabled(not on)
+        self.title.setPlaceholderText(t("optional - “Instrumental” is used if empty") if on
+                                      else t("optional - the first line is used if empty"))
+
+    def _style_for_run(self) -> str:
+        """The style line to send. An instrumental drops the voice chip: nobody sings."""
+        if not (self.instrumental.isChecked() and rq.can_be_instrumental(self.model.model())) \
+                or self.style_builder.edit_btn.isChecked():
+            return self.style_builder.style_text()
+        style = self.style_builder.style()
+        style.vocal = ""
+        return style.compose()
 
     def _restore(self) -> None:
         self.style_builder.set_style(music.Style.from_dict(self.cfg.get("last_style")) if self.cfg.get("last_style")
@@ -221,6 +260,8 @@ class CreateTab(QWidget):
         self.lock_seed.setChecked(bool(self.cfg.get("seed_locked")))
         self.takes.setValue(int(self.cfg.get("takes") or 1))
         self.strength.setValue(float(self.cfg.get("cfg_scale") or 0.0))
+        self.instrumental.setChecked(bool(self.cfg.get("instrumental")))
+        self._model_changed(self.model.model())
 
     def remember(self) -> None:
         self.cfg.set("last_style", self.style_builder.style().to_dict())
@@ -230,17 +271,21 @@ class CreateTab(QWidget):
         self.cfg.set("seed_locked", self.lock_seed.isChecked())
         self.cfg.set("takes", self.takes.value())
         self.cfg.set("cfg_scale", self.strength.value() or None)
+        self.cfg.set("instrumental", self.instrumental.isChecked())
 
     def set_busy(self, busy: bool) -> None:
         self.create_btn.setEnabled(not busy)
+        self.model.setEnabled(not busy)
         self.busy_note.setText(t("The engine is busy - wait for the current job, or press Stop.") if busy else "")
 
     # --- running ---------------------------------------------------------
     def _check_ready(self) -> bool:
         if self.window_.engine.busy:
             return False
-        if not self.lyrics.lyrics():
-            QMessageBox.information(self, t("Create song"), t("Write some lyrics first - or press Sample."))
+        if not self.lyrics.lyrics() and not (self.instrumental.isChecked()
+                                             and rq.can_be_instrumental(self.model.model())):
+            QMessageBox.information(self, t("Create song"), t("Write some lyrics first - or press Sample, "
+                                                              "or switch on Instrumental."))
             return False
         if not self.style_builder.style_text():
             QMessageBox.information(self, t("Create song"), t("Pick at least a language or a genre."))
@@ -252,8 +297,10 @@ class CreateTab(QWidget):
             return
         self.remember()
         self.cfg.save()
-        style, lyrics = self.style_builder.style_text(), self.lyrics.lyrics()
-        title = self.title.text().strip() or title_from_lyrics(lyrics)
+        instrumental = self.instrumental.isChecked() and rq.can_be_instrumental(self.model.model())
+        style = self._style_for_run()
+        lyrics = "" if instrumental else self.lyrics.lyrics()
+        title = self.title.text().strip() or (t("Instrumental") if instrumental else title_from_lyrics(lyrics))
         if self.score_text:
             self._run(style=style, lyrics=lyrics, title=title, cot="full", seeds=self._seeds(self.takes.value()),
                       abc=self.score_text)
@@ -275,26 +322,37 @@ class CreateTab(QWidget):
         if self.window_.engine.busy:
             self.busy_note.setText(t("Queued - it starts as soon as the current job finishes."))
         self._run(style=style or song.style, lyrics=lyrics or song.lyrics, title=song.title,
-                  cot="full", seeds=[rq.new_seed()], abc=abc, parent=song.folder.name)
+                  cot="full", seeds=[rq.new_seed()], abc=abc, parent=song.folder.name,
+                  model=song.extra.get("model"), instrumental=bool(song.extra.get("instrumental")))
 
     def _run(self, *, style: str, lyrics: str, title: str, cot: str, seeds: list[int], stage: str = "audio",
-             abc: str | None = None, parent: str = "", kind: str = "song") -> None:
+             abc: str | None = None, parent: str = "", kind: str = "song", model: str | None = None,
+             instrumental: bool | None = None) -> None:
         library = self.window_.library
         self._take_total, self._take_index = len(seeds), 0
         cfg_scale = self.strength.value() or None
+        # A planned score is sung by the model that planned it; otherwise the switch decides.
+        model = rq.pick_model(model, self.window_.install.song_models) if model else self.model.model()
+        if instrumental is None:
+            instrumental = self.instrumental.isChecked()
+        instrumental = bool(instrumental) and rq.can_be_instrumental(model)
         for index, seed in enumerate(seeds):
             folder = library.new_folder(title, "" if len(seeds) == 1 else f"-take{index + 1}")
             song = Song(folder, title=title if len(seeds) == 1 else f"{title} · {t('take {n}', n=index + 1)}",
                         kind="plan" if stage == "plan" else kind, style=style, lyrics=lyrics, seed=seed,
                         cot=cot, parent=parent)
             song.extra["style_builder"] = self.style_builder.style().to_dict()
+            song.extra["model"] = model
+            if instrumental:
+                song.extra["instrumental"] = True
             if abc:
                 song.extra["_input_score"] = abc      # written beside the song when it is done
             data = rq.song_job(self.cfg, style=style, lyrics=lyrics, cot=cot, seed=seed, output_dir=folder,
-                               abc=abc, stage=stage, cfg_scale=cfg_scale)
+                               abc=abc, stage=stage, cfg_scale=cfg_scale, model=model,
+                               instrumental=instrumental)
             skip = {"plan"} if abc else {"score"}
             self.window_.engine.submit(Job(
-                "yue2", data,
+                model, data,
                 on_start=lambda i=index, sk=skip: self._on_start(i, sk),
                 on_retry=lambda why, sk=skip: self.progress.start(self._retry_title(why), sk),
                 on_stage=self.progress.on_stage,
@@ -386,7 +444,11 @@ class CreateTab(QWidget):
     def load_settings(self, settings: SongSettings) -> None:
         """Fill the tab with a past song's settings, ready to press Create again."""
         apply_style(self.style_builder, settings)
-        self.lyrics.set_lyrics(settings.lyrics)
+        self.model.set_model(settings.model)
+        self._model_changed(self.model.model())       # set_model emits nothing when it does not change
+        self.instrumental.setChecked(settings.instrumental and rq.can_be_instrumental(self.model.model()))
+        if not settings.instrumental:
+            self.lyrics.set_lyrics(settings.lyrics)
         self.title.setText(settings.title)
         if settings.seed:
             self.seed.setValue(int(settings.seed))
